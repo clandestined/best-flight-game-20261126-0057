@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>KESTREL RUN — Meridian Valley · a three.js flight game</title>
+<style>
+  :root {
+    --amber: #ffd27a;
+    --cyan: #35c4ff;
+    --red: #ff5a3c;
+    --green: #39d353;
+    --ink: #eef2f6;
+    --muted: #9fb0c3;
+    --panel: rgba(8, 16, 26, 0.72);
+    --hairline: rgba(255, 210, 122, 0.35);
+    --font-ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-readout: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #101820; color: var(--ink); font-family: var(--font-ui); }
+  #game, #game canvas { position: fixed; inset: 0; display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    backdrop-filter: blur(2px);
+    box-shadow: 0 0 18px rgba(0, 0, 0, 0.35), inset 0 0 22px rgba(255, 210, 122, 0.05);
+  }
+  .label { font-size: 10px; letter-spacing: 0.18em; color: var(--muted); text-transform: uppercase; }
+  .big { font-family: var(--font-readout); font-size: 30px; font-weight: 700; color: var(--amber); text-shadow: 0 0 12px rgba(255, 210, 122, 0.55); line-height: 1.05; }
+  .unit { font-size: 11px; color: var(--muted); font-family: var(--font-readout); }
+
+  /* Top-left flight instruments: speed, altitude, heading + compass tape. */
+  #instruments { position: fixed; top: 14px; left: 14px; padding: 12px 14px 10px; display: flex; flex-direction: column; gap: 8px; }
+  #instruments .row { display: flex; gap: 18px; align-items: flex-end; }
+  #instruments .cell { min-width: 86px; }
+  #hud-compass { display: block; border-top: 1px solid var(--hairline); }
+
+  /* Top-centre objective: arrow, distance, mission name. */
+  #objective-box { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); padding: 10px 22px; text-align: center; min-width: 300px; }
+  #hud-arrow { display: inline-block; font-size: 26px; color: var(--amber); text-shadow: 0 0 12px rgba(255, 210, 122, 0.7); transition: transform 0.12s linear; }
+  #hud-dist { font-family: var(--font-readout); font-size: 20px; font-weight: 700; color: var(--ink); }
+  #hud-objective { font-size: 12px; letter-spacing: 0.22em; color: var(--amber); }
+  #hud-rings { font-family: var(--font-readout); font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  /* Top-right: score, time, fuel, throttle. */
+  #scorebox { position: fixed; top: 14px; right: 14px; padding: 12px 14px; text-align: right; min-width: 210px; }
+  #scorebox .row { display: flex; justify-content: space-between; gap: 14px; align-items: baseline; }
+  #scorebox .big { font-size: 26px; }
+  .bar { height: 9px; border-radius: 5px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin: 5px 0 2px; }
+  .bar .fill { height: 100%; border-radius: 5px; background: linear-gradient(90deg, #2f9e44, #7ddf8a); box-shadow: 0 0 10px rgba(57, 211, 83, 0.6); transition: width 0.15s linear; }
+  .bar .fill.low { background: linear-gradient(90deg, #c23b22, #ff5a3c); box-shadow: 0 0 10px rgba(255, 90, 60, 0.7); }
+  #hud-thr-fill { background: linear-gradient(90deg, #2f6fb2, #35c4ff); box-shadow: 0 0 10px rgba(53, 196, 255, 0.6); }
+
+  /* Bottom-centre cluster: attitude ball, vertical speed, gear/flap lights. */
+  #cluster { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); padding: 10px 16px; display: flex; gap: 18px; align-items: center; }
+  #hud-attitude { border-radius: 50%; box-shadow: 0 0 0 2px var(--hairline), 0 0 16px rgba(255, 210, 122, 0.25); }
+  #hud-vsi { font-family: var(--font-readout); font-size: 15px; color: var(--cyan); text-shadow: 0 0 10px rgba(53, 196, 255, 0.5); }
+  .lights { display: flex; flex-direction: column; gap: 6px; }
+  .light { font-size: 10px; letter-spacing: 0.14em; color: #5a6a7d; border: 1px solid #3a465c; border-radius: 4px; padding: 3px 8px; }
+  .light.on { color: #062b12; background: var(--green); border-color: var(--green); box-shadow: 0 0 12px rgba(57, 211, 83, 0.8); font-weight: 700; }
+
+  /* Centre messages and warnings. */
+  #hud-msg {
+    position: fixed; top: 22%; left: 50%; transform: translateX(-50%);
+    font-family: var(--font-readout); font-size: 21px; font-weight: 700; letter-spacing: 0.06em;
+    color: var(--amber); text-shadow: 0 2px 10px #000, 0 0 18px rgba(255, 210, 122, 0.6);
+    opacity: 0; transition: opacity 0.25s; text-align: center; white-space: nowrap;
+  }
+  #hud-warn {
+    position: fixed; top: 30%; left: 50%; transform: translateX(-50%);
+    font-family: var(--font-readout); font-size: 26px; font-weight: 800; letter-spacing: 0.1em;
+    color: var(--red); text-shadow: 0 0 18px rgba(255, 60, 40, 0.9);
+    display: none; text-align: center; white-space: nowrap;
+  }
+  #hud-warn.on { display: block; animation: blink 0.5s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0.25; } }
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 0; height: 0; }
+  #crosshair i { position: absolute; background: rgba(255, 255, 255, 0.85); box-shadow: 0 0 3px #000; }
+  #crosshair i:nth-child(1) { left: -1px; top: -16px; width: 2px; height: 8px; }
+  #crosshair i:nth-child(2) { left: -1px; top: 8px; width: 2px; height: 8px; }
+  #crosshair i:nth-child(3) { top: -1px; left: -16px; height: 2px; width: 8px; }
+  #crosshair i:nth-child(4) { top: -1px; left: 8px; height: 2px; width: 8px; }
+
+  /* Menu and end cards. */
+  .overlay {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, rgba(6, 12, 20, 0.25), rgba(6, 12, 20, 0.72));
+    pointer-events: auto; z-index: 5;
+  }
+  /* The end card sits high so the parked Kestrel and the strip show below it. */
+  #endcard { display: none; align-items: flex-start; padding-top: 13vh; background: linear-gradient(180deg, rgba(6, 12, 20, 0.45), rgba(6, 12, 20, 0.15)); }
+  .card {
+    background: rgba(8, 16, 26, 0.88); border: 1px solid var(--hairline); border-radius: 14px;
+    padding: 28px 34px; max-width: 640px; width: calc(100% - 40px); text-align: center;
+    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
+  }
+  .card h1 { margin: 0; font-size: 44px; letter-spacing: 0.14em; color: var(--amber); text-shadow: 0 0 24px rgba(255, 210, 122, 0.5); }
+  .card h1.crash { color: var(--red); text-shadow: 0 0 24px rgba(255, 60, 40, 0.6); }
+  .card .sub { color: var(--muted); margin: 6px 0 18px; font-size: 15px; }
+  .missions { display: flex; gap: 10px; margin: 0 0 18px; }
+  .mission-card {
+    flex: 1; border: 1px solid #3a465c; border-radius: 10px; padding: 12px 10px;
+    cursor: pointer; text-align: left; background: rgba(255, 255, 255, 0.03);
+  }
+  .mission-card:hover { border-color: var(--amber); }
+  .mission-card.selected { border-color: var(--amber); background: rgba(255, 210, 122, 0.12); box-shadow: 0 0 16px rgba(255, 210, 122, 0.25); }
+  .mission-card b { display: block; font-size: 14px; color: var(--ink); margin-bottom: 4px; letter-spacing: 0.06em; }
+  .mission-card span { font-size: 12px; color: var(--muted); line-height: 1.35; display: block; }
+  .mission-card .key { float: right; font-family: var(--font-readout); color: var(--amber); border: 1px solid var(--hairline); border-radius: 4px; padding: 0 6px; font-size: 11px; }
+  .controls { font-size: 12.5px; color: var(--muted); line-height: 1.7; margin-bottom: 18px; }
+  .controls b { color: var(--ink); font-family: var(--font-readout); }
+  #start-btn {
+    font-size: 17px; font-weight: 700; letter-spacing: 0.12em; color: #1a1206;
+    background: var(--amber); border: none; border-radius: 8px; padding: 13px 34px; cursor: pointer;
+    box-shadow: 0 0 22px rgba(255, 210, 122, 0.55);
+  }
+  #start-btn:hover { filter: brightness(1.08); }
+  #end-lines { font-size: 16px; line-height: 1.8; color: var(--ink); margin: 10px 0 18px; }
+  #end-lines div:first-child { font-family: var(--font-readout); color: var(--amber); font-weight: 700; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 12px; }
+  #endcard .card { max-width: 560px; padding: 22px 28px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="game" aria-label="Kestrel Run: fly the Kestrel K-4 through rings over Meridian Valley"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<div id="hud">
+  <div id="instruments" class="panel">
+    <div class="row">
+      <div class="cell"><div class="label">Speed</div><div><span class="big" id="hud-speed">0</span> <span class="unit">KT</span></div></div>
+      <div class="cell"><div class="label">Altitude</div><div><span class="big" id="hud-alt">0</span> <span class="unit">FT</span></div></div>
+      <div class="cell"><div class="label">Heading</div><div><span class="big" id="hud-hdg">180</span><span class="unit">°</span></div></div>
+    </div>
+    <canvas id="hud-compass" width="260" height="36"></canvas>
+  </div>
+
+  <div id="objective-box" class="panel">
+    <span id="hud-arrow">▲</span> <span id="hud-dist">—</span>
+    <div id="hud-objective">RING RUN</div>
+    <div id="hud-rings">RINGS 0/8</div>
+  </div>
+
+  <div id="scorebox" class="panel">
+    <div class="row"><span class="label">Score</span><span class="big" id="hud-score">0</span></div>
+    <div class="row"><span class="label">Time</span><span class="big" id="hud-time" style="font-size:20px">00:00</span></div>
+    <div class="label" style="margin-top:6px"><span id="hud-fuel-text">FUEL 100%</span></div>
+    <div class="bar"><div class="fill" id="hud-fuel-fill" style="width:100%"></div></div>
+    <div class="label">Throttle</div>
+    <div class="bar"><div class="fill" id="hud-thr-fill" style="width:0%"></div></div>
+  </div>
+
+  <div id="cluster" class="panel">
+    <canvas id="hud-attitude" width="120" height="120"></canvas>
+    <div>
+      <div class="label">Vertical speed</div>
+      <div id="hud-vsi">+0 FPM</div>
+      <div class="label" style="margin-top:8px">Kestrel K-4 · PK-KST</div>
+    </div>
+    <div class="lights">
+      <span class="light on" id="hud-gear">GEAR</span>
+      <span class="light" id="hud-flap">FLAPS</span>
+    </div>
+  </div>
+
+  <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+  <div id="hud-msg"></div>
+  <div id="hud-warn" class="warn"></div>
+
+  <div id="menu" class="overlay">
+    <div class="card">
+      <h1>KESTREL RUN</h1>
+      <div class="sub">Meridian Valley · a bush-plane flight game — fly the Kestrel K-4 low through the valley, mind the fuel, bring her home.</div>
+      <div class="missions">
+        <div class="mission-card selected"><span class="key">1</span><b>RING RUN</b><span>Thread all 8 glowing rings down the valley against the clock. +500 a ring.</span></div>
+        <div class="mission-card"><span class="key">2</span><b>SUPPLY DROP</b><span>Drop a crate on each marked zone — low, slow and on target.</span></div>
+        <div class="mission-card"><span class="key">3</span><b>LANDING</b><span>Fly the pattern and set her down gentle, slow and on the strip.</span></div>
+      </div>
+      <div class="controls">
+        <b>W/S</b> or <b>↑/↓</b> pitch · <b>A/D</b> or <b>←/→</b> roll · <b>Shift</b> throttle up · <b>Ctrl</b> throttle down<br>
+        Hold <b>mouse</b> and steer toward the pointer · <b>X</b> / click drop crate · <b>G</b> gear · <b>F</b> flaps · <b>B</b> brake<br>
+        <b>C</b> cockpit camera · <b>P</b> pause · <b>R</b> restart · <b>1/2/3</b> mission
+      </div>
+      <button id="start-btn">START FLYING</button>
+      <div class="hint">Keyboard + mouse · works offline · no account needed</div>
+    </div>
+  </div>
+
+  <div id="endcard" class="overlay">
+    <div class="card">
+      <h1 id="end-title">MISSION COMPLETE</h1>
+      <div id="end-lines"></div>
+      <button id="start-btn-again" class="start-btn" style="font-size:17px;font-weight:700;letter-spacing:0.12em;color:#1a1206;background:var(--amber);border:none;border-radius:8px;padding:13px 34px;cursor:pointer">FLY AGAIN</button>
+      <div class="hint">Press R to fly again, or 1 / 2 / 3 for another mission.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // The end card's FLY AGAIN button restarts the current mission.
+  document.getElementById('start-btn-again').addEventListener('click', function () {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }));
+  });
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
